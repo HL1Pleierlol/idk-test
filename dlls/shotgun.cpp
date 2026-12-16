@@ -21,10 +21,10 @@
 #include "nodes.h"
 #include "player.h"
 #include "gamerules.h"
+#include "explode.h"
 
-// special deathmatch shotgun spreads
-#define VECTOR_CONE_DM_SHOTGUN	Vector( 0.08716, 0.04362, 0.00 )// 10 degrees by 5 degrees
-#define VECTOR_CONE_DM_DOUBLESHOTGUN Vector( 0.17365, 0.04362, 0.00 ) // 20 degrees by 5 degrees
+#define VECTOR_CONE_DM_SHOTGUN	Vector( 0.08716, 0.04362, 0.00 )
+#define VECTOR_CONE_DM_DOUBLESHOTGUN Vector( 0.17365, 0.04362, 0.00 )
 
 enum shotgun_e
 {
@@ -50,7 +50,7 @@ void CShotgun::Spawn()
 
 	m_iDefaultAmmo = SHOTGUN_DEFAULT_GIVE;
 
-	FallInit();// get ready to fall
+	FallInit();
 }
 
 void CShotgun::Precache( void )
@@ -59,21 +59,19 @@ void CShotgun::Precache( void )
 	PRECACHE_MODEL( "models/w_shotgun.mdl" );
 	PRECACHE_MODEL( "models/p_shotgun.mdl" );
 
-	m_iShell = PRECACHE_MODEL( "models/shotgunshell.mdl" );// shotgun shell
+	m_iShell = PRECACHE_MODEL( "models/shotgunshell.mdl" );
 
 	PRECACHE_SOUND( "items/9mmclip1.wav" );
+	PRECACHE_SOUND( "items/gunpickup2.wav" );
 
-	PRECACHE_SOUND( "weapons/dbarrel1.wav" );//shotgun
-	PRECACHE_SOUND( "weapons/sbarrel1.wav" );//shotgun
+	PRECACHE_SOUND( "weapons/dbarrel1.wav" );
+	PRECACHE_SOUND( "weapons/sbarrel1.wav" );
 
-	PRECACHE_SOUND( "weapons/reload1.wav" );	// shotgun reload
-	PRECACHE_SOUND( "weapons/reload3.wav" );	// shotgun reload
-
-	//PRECACHE_SOUND( "weapons/sshell1.wav" );	// shotgun reload - played on client
-	//PRECACHE_SOUND( "weapons/sshell3.wav" );	// shotgun reload - played on client
+	PRECACHE_SOUND( "weapons/reload1.wav" );
+	PRECACHE_SOUND( "weapons/reload3.wav" );
 	
-	PRECACHE_SOUND( "weapons/357_cock1.wav" ); // gun empty sound
-	PRECACHE_SOUND( "weapons/scock1.wav" );	// cock gun
+	PRECACHE_SOUND( "weapons/357_cock1.wav" );
+	PRECACHE_SOUND( "weapons/scock1.wav" );
 
 	m_usSingleFire = PRECACHE_EVENT( 1, "events/shotgun1.sc" );
 	m_usDoubleFire = PRECACHE_EVENT( 1, "events/shotgun2.sc" );
@@ -115,7 +113,6 @@ BOOL CShotgun::Deploy()
 
 void CShotgun::PrimaryAttack()
 {
-	// don't fire underwater
 	if( m_pPlayer->pev->waterlevel == 3 )
 	{
 		PlayEmptySound();
@@ -144,7 +141,6 @@ void CShotgun::PrimaryAttack()
 #endif
 	m_pPlayer->pev->effects = (int)( m_pPlayer->pev->effects ) | EF_MUZZLEFLASH;
 
-	// player "shoot" animation
 	m_pPlayer->SetAnimation( PLAYER_ATTACK1 );
 
 	Vector vecSrc = m_pPlayer->GetGunPosition();
@@ -162,18 +158,28 @@ void CShotgun::PrimaryAttack()
 	}
 	else
 	{
-		// regular old, untouched spread. 
 		vecDir = m_pPlayer->FireBulletsPlayer( 6, vecSrc, vecAiming, VECTOR_CONE_10DEGREES, 2048, BULLET_PLAYER_BUCKSHOT, 0, 0, m_pPlayer->pev, m_pPlayer->random_seed );
 	}
+
+#if !CLIENT_DLL
+	TraceResult tr;
+	UTIL_TraceLine( vecSrc, vecSrc + vecAiming * 2048.0f, dont_ignore_monsters, ENT( m_pPlayer->pev ), &tr );
+	if( tr.flFraction < 1.0f )
+	{
+		Vector vecExplode = tr.vecEndPos + tr.vecPlaneNormal * 16.0f;
+		float flSavedTakeDamage = m_pPlayer->pev->takedamage;
+		m_pPlayer->pev->takedamage = DAMAGE_NO;
+		ExplosionCreate( vecExplode, pev->angles, m_pPlayer->edict(), 100, TRUE );
+		m_pPlayer->pev->takedamage = flSavedTakeDamage;
+	}
+#endif
 
 	PLAYBACK_EVENT_FULL( flags, m_pPlayer->edict(), m_usSingleFire, 0.0, g_vecZero, g_vecZero, vecDir.x, vecDir.y, 0, 0, 0, 0 );
 
 	if( !m_iClip && m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] <= 0 )
-		// HEV suit - indicate out of ammo condition
 		m_pPlayer->SetSuitUpdate( "!HEV_AMO0", FALSE, 0 );
 
-	//if( m_iClip != 0 )
-		m_flPumpTime = gpGlobals->time + 0.5f;
+	m_flPumpTime = gpGlobals->time + 0.5f;
 
 	m_flNextPrimaryAttack = GetNextAttackDelay( 0.75f );
 	m_flNextSecondaryAttack = UTIL_WeaponTimeBase() + 0.75f;
@@ -186,25 +192,15 @@ void CShotgun::PrimaryAttack()
 
 void CShotgun::SecondaryAttack( void )
 {
-	// don't fire underwater
 	if( m_pPlayer->pev->waterlevel == 3 )
 	{
 		PlayEmptySound();
-		m_flNextPrimaryAttack = GetNextAttackDelay( 0.15f );
-		return;
-	}
-
-	if( m_iClip <= 1 )
-	{
-		Reload();
-		PlayEmptySound();
+		m_flNextSecondaryAttack = UTIL_WeaponTimeBase() + 0.15f;
 		return;
 	}
 
 	m_pPlayer->m_iWeaponVolume = LOUD_GUN_VOLUME;
 	m_pPlayer->m_iWeaponFlash = NORMAL_GUN_FLASH;
-
-	m_iClip -= 2;
 
 	int flags;
 #if CLIENT_WEAPONS
@@ -214,44 +210,77 @@ void CShotgun::SecondaryAttack( void )
 #endif
 	m_pPlayer->pev->effects = (int)( m_pPlayer->pev->effects ) | EF_MUZZLEFLASH;
 
-	// player "shoot" animation
 	m_pPlayer->SetAnimation( PLAYER_ATTACK1 );
 
 	Vector vecSrc = m_pPlayer->GetGunPosition();
 	Vector vecAiming = m_pPlayer->GetAutoaimVector( AUTOAIM_5DEGREES );
 
-	Vector vecDir;
+	Vector vecDir = vecAiming;
 
-#if CLIENT_DLL
-	if( bIsMultiplayer() )
-#else
-	if( g_pGameRules->IsMultiplayer() )
+#if !CLIENT_DLL
+	int iPellets = 10;
+	int iKilledCount = 0;
+
+	ClearMultiDamage();
+	for( int i = 0; i < iPellets; i++ )
+	{
+		float x, y, z;
+		do
+		{
+			x = RANDOM_FLOAT( -0.5f, 0.5f ) + RANDOM_FLOAT( -0.5f, 0.5f );
+			y = RANDOM_FLOAT( -0.5f, 0.5f ) + RANDOM_FLOAT( -0.5f, 0.5f );
+			z = x * x + y * y;
+		} while( z > 1.0f );
+
+		Vector vecSpread = VECTOR_CONE_10DEGREES;
+		vecDir = vecAiming + x * vecSpread.x * gpGlobals->v_right + y * vecSpread.y * gpGlobals->v_up;
+		Vector vecEnd = vecSrc + vecDir * 2048.0f;
+
+		TraceResult tr;
+		UTIL_TraceLine( vecSrc, vecEnd, dont_ignore_monsters, ENT( m_pPlayer->pev ), &tr );
+
+		if( tr.flFraction < 1.0f && tr.pHit )
+		{
+			CBaseEntity *pEntity = CBaseEntity::Instance( tr.pHit );
+			if( pEntity )
+			{
+				BOOL bWasAlive = pEntity->IsAlive();
+				float flRandDmg = RANDOM_FLOAT( 1.0f, 150.0f );
+
+				pEntity->TraceAttack( m_pPlayer->pev, flRandDmg, vecDir, &tr, DMG_BULLET | DMG_NEVERGIB );
+				ApplyMultiDamage( m_pPlayer->pev, m_pPlayer->pev );
+				ClearMultiDamage();
+
+				if( bWasAlive && !pEntity->IsAlive() )
+				{
+					iKilledCount++;
+				}
+			}
+			DecalGunshot( &tr, BULLET_PLAYER_BUCKSHOT );
+		}
+	}
+
+	if( iKilledCount > 0 )
+	{
+		float flNewArmor = m_pPlayer->pev->armorvalue + ( 15.0f * iKilledCount );
+		if( flNewArmor > 100.0f )
+			flNewArmor = 100.0f;
+
+		if( flNewArmor > m_pPlayer->pev->armorvalue )
+		{
+			m_pPlayer->pev->armorvalue = flNewArmor;
+			EMIT_SOUND( ENT( m_pPlayer->pev ), CHAN_ITEM, "items/gunpickup2.wav", 1.0f, ATTN_NORM );
+		}
+	}
 #endif
-	{
-		// tuned for deathmatch
-		vecDir = m_pPlayer->FireBulletsPlayer( 8, vecSrc, vecAiming, VECTOR_CONE_DM_DOUBLESHOTGUN, 2048, BULLET_PLAYER_BUCKSHOT, 0, 0, m_pPlayer->pev, m_pPlayer->random_seed );
-	}
-	else
-	{
-		// untouched default single player
-		vecDir = m_pPlayer->FireBulletsPlayer( 12, vecSrc, vecAiming, VECTOR_CONE_10DEGREES, 2048, BULLET_PLAYER_BUCKSHOT, 0, 0, m_pPlayer->pev, m_pPlayer->random_seed );
-	}
 
 	PLAYBACK_EVENT_FULL( flags, m_pPlayer->edict(), m_usDoubleFire, 0.0f, g_vecZero, g_vecZero, vecDir.x, vecDir.y, 0, 0, 0, 0 );
 
-	if( !m_iClip && m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] <= 0 )
-		// HEV suit - indicate out of ammo condition
-		m_pPlayer->SetSuitUpdate( "!HEV_AMO0", FALSE, 0 );
+	m_flPumpTime = gpGlobals->time + 1.3f;
 
-	//if( m_iClip != 0 )
-		m_flPumpTime = gpGlobals->time + 0.95f;
-
-	m_flNextPrimaryAttack = GetNextAttackDelay( 1.5f );
-	m_flNextSecondaryAttack = UTIL_WeaponTimeBase() + 1.5f;
-	if( m_iClip != 0 )
-		m_flTimeWeaponIdle = UTIL_WeaponTimeBase() + 6.0f;
-	else
-		m_flTimeWeaponIdle = 1.5;
+	m_flNextPrimaryAttack = GetNextAttackDelay( 2.2f );
+	m_flNextSecondaryAttack = UTIL_WeaponTimeBase() + 2.2f;
+	m_flTimeWeaponIdle = UTIL_WeaponTimeBase() + 6.0f;
 
 	m_fInSpecialReload = 0;
 }
@@ -261,11 +290,9 @@ void CShotgun::Reload( void )
 	if( m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] <= 0 || m_iClip == SHOTGUN_MAX_CLIP )
 		return;
 
-	// don't reload until recoil is done
 	if( m_flNextPrimaryAttack > UTIL_WeaponTimeBase() )
 		return;
 
-	// check to see if we're ready to reload
 	if( m_fInSpecialReload == 0 )
 	{
 		SendWeaponAnim( SHOTGUN_START_RELOAD );
@@ -280,7 +307,6 @@ void CShotgun::Reload( void )
 	{
 		if( m_flTimeWeaponIdle > UTIL_WeaponTimeBase() )
 			return;
-		// was waiting for gun to move to side
 		m_fInSpecialReload = 2;
 
 		if( RANDOM_LONG( 0, 1 ) )
@@ -295,7 +321,6 @@ void CShotgun::Reload( void )
 	}
 	else
 	{
-		// Add them to the clip
 		m_iClip += 1;
 		m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] -= 1;
 		m_fInSpecialReload = 1;
@@ -306,7 +331,6 @@ void CShotgun::ItemPostFrame( void )
 {
 	if( m_flPumpTime && m_flPumpTime < gpGlobals->time )
 	{
-		// play pumping sound
 		EMIT_SOUND_DYN( ENT( m_pPlayer->pev ), CHAN_ITEM, "weapons/scock1.wav", 1, ATTN_NORM, 0, 95 + RANDOM_LONG( 0, 0x1f ) );
 		m_flPumpTime = 0;
 	}
@@ -334,10 +358,8 @@ void CShotgun::WeaponIdle( void )
 			}
 			else
 			{
-				// reload debounce has timed out
 				SendWeaponAnim( SHOTGUN_PUMP );
 				
-				// play cocking sound
 				EMIT_SOUND_DYN( ENT( m_pPlayer->pev ), CHAN_ITEM, "weapons/scock1.wav", 1, ATTN_NORM, 0, 95 + RANDOM_LONG( 0, 0x1f ) );
 				m_fInSpecialReload = 0;
 				m_flTimeWeaponIdle = UTIL_WeaponTimeBase() + 1.5f;
@@ -350,7 +372,7 @@ void CShotgun::WeaponIdle( void )
 			if( flRand <= 0.8f )
 			{
 				iAnim = SHOTGUN_IDLE_DEEP;
-				m_flTimeWeaponIdle = UTIL_WeaponTimeBase() + ( 60.0f / 12.0f );// * RANDOM_LONG( 2, 5 );
+				m_flTimeWeaponIdle = UTIL_WeaponTimeBase() + ( 60.0f / 12.0f );
 			}
 			else if( flRand <= 0.95f )
 			{
