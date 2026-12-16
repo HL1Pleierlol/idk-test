@@ -22,8 +22,8 @@
 #include "player.h"
 #include "gamerules.h"
 
-#define	CROWBAR_BODYHIT_VOLUME 128
-#define	CROWBAR_WALLHIT_VOLUME 512
+#define CROWBAR_BODYHIT_VOLUME 128
+#define CROWBAR_WALLHIT_VOLUME 512
 
 LINK_ENTITY_TO_CLASS( weapon_crowbar, CCrowbar )
 
@@ -53,7 +53,7 @@ void CCrowbar::Spawn()
 	SET_MODEL( ENT( pev ), "models/w_crowbar.mdl" );
 	m_iClip = -1;
 
-	FallInit();// get ready to fall down.
+	FallInit();
 }
 
 void CCrowbar::Precache( void )
@@ -103,7 +103,7 @@ BOOL CCrowbar::Deploy()
 	return DefaultDeploy( "models/v_crowbar.mdl", "models/p_crowbar.mdl", CROWBAR_DRAW, "crowbar" );
 }
 
-void CCrowbar::Holster( int skiplocal /* = 0 */ )
+void CCrowbar::Holster( int skiplocal )
 {
 	m_pPlayer->m_flNextAttack = UTIL_WeaponTimeBase() + 0.5f;
 	SendWeaponAnim( CROWBAR_HOLSTER );
@@ -159,7 +159,7 @@ void CCrowbar::PrimaryAttack()
 	{
 #if !CLIENT_DLL
 		SetThink( &CCrowbar::SwingAgain );
-		pev->nextthink = gpGlobals->time + 0.1f;
+		pev->nextthink = gpGlobals->time + 0.02f;
 #endif
 	}
 }
@@ -182,7 +182,7 @@ int CCrowbar::Swing( int fFirst )
 
 	UTIL_MakeVectors( m_pPlayer->pev->v_angle );
 	Vector vecSrc = m_pPlayer->GetGunPosition();
-	Vector vecEnd = vecSrc + gpGlobals->v_forward * 32.0f;
+	Vector vecEnd = vecSrc + gpGlobals->v_forward * 48.0f;
 
 	UTIL_TraceLine( vecSrc, vecEnd, dont_ignore_monsters, ENT( m_pPlayer->pev ), &tr );
 
@@ -192,12 +192,10 @@ int CCrowbar::Swing( int fFirst )
 		UTIL_TraceHull( vecSrc, vecEnd, dont_ignore_monsters, head_hull, ENT( m_pPlayer->pev ), &tr );
 		if( tr.flFraction < 1.0f )
 		{
-			// Calculate the point of intersection of the line (or hull) and the object we hit
-			// This is and approximation of the "best" intersection
 			CBaseEntity *pHit = CBaseEntity::Instance( tr.pHit );
 			if( !pHit || pHit->IsBSPModel() )
 				FindHullIntersection( vecSrc, tr, VEC_DUCK_HULL_MIN, VEC_DUCK_HULL_MAX, m_pPlayer->edict() );
-			vecEnd = tr.vecEndPos;	// This is the point on the actual surface (the hull could have hit space)
+			vecEnd = tr.vecEndPos;
 		}
 	}
 #endif
@@ -212,12 +210,10 @@ int CCrowbar::Swing( int fFirst )
 	{
 		if( fFirst )
 		{
-			// miss
-			m_flNextPrimaryAttack = GetNextAttackDelay( 0.5 );
+			m_flNextPrimaryAttack = GetNextAttackDelay( 0.05f );
 #if CROWBAR_IDLE_ANIM
 			m_flTimeWeaponIdle = UTIL_WeaponTimeBase() + UTIL_SharedRandomFloat( m_pPlayer->random_seed, 10, 15 );
 #endif
-			// player "shoot" animation
 			m_pPlayer->SetAnimation( PLAYER_ATTACK1 );
 		}
 	}
@@ -236,43 +232,31 @@ int CCrowbar::Swing( int fFirst )
 			break;
 		}
 
-		// player "shoot" animation
 		m_pPlayer->SetAnimation( PLAYER_ATTACK1 );
 
 #if !CLIENT_DLL
-		// hit
 		fDidHit = TRUE;
 		CBaseEntity *pEntity = CBaseEntity::Instance( tr.pHit );
 
-		// play thwack, smack, or dong sound
-                float flVol = 1.0f;
-                int fHitWorld = TRUE;
+		float flVol = 1.0f;
+		int fHitWorld = TRUE;
 
 		if( pEntity )
 		{
+			if( pEntity->pev->movetype != MOVETYPE_NONE && pEntity->pev->movetype != MOVETYPE_PUSH )
+			{
+				Vector vecPush = gpGlobals->v_forward * 900.0f;
+				vecPush.z += 250.0f;
+				pEntity->pev->velocity = pEntity->pev->velocity + vecPush;
+				pEntity->pev->flags &= ~FL_ONGROUND;
+			}
+
 			ClearMultiDamage();
-			// If building with the clientside weapon prediction system,
-			// UTIL_WeaponTimeBase() is always 0 and m_flNextPrimaryAttack is >= -1.0f, thus making
-			// m_flNextPrimaryAttack + 1 < UTIL_WeaponTimeBase() always evaluate to false.
-#if CLIENT_WEAPONS
-			if( ( m_flNextPrimaryAttack + 1.0f == UTIL_WeaponTimeBase() ) || g_pGameRules->IsMultiplayer() )
-#else
-			if( ( m_flNextPrimaryAttack + 1.0f < UTIL_WeaponTimeBase() ) || g_pGameRules->IsMultiplayer() )
-#endif
-			{
-				// first swing does full damage
-				pEntity->TraceAttack( m_pPlayer->pev, gSkillData.plrDmgCrowbar, gpGlobals->v_forward, &tr, DMG_CLUB ); 
-			}
-			else
-			{
-				// subsequent swings do half
-				pEntity->TraceAttack( m_pPlayer->pev, gSkillData.plrDmgCrowbar * 0.5f, gpGlobals->v_forward, &tr, DMG_CLUB ); 
-			}
+			pEntity->TraceAttack( m_pPlayer->pev, gSkillData.plrDmgCrowbar, gpGlobals->v_forward, &tr, DMG_CLUB ); 
 			ApplyMultiDamage( m_pPlayer->pev, m_pPlayer->pev );
 
 			if( pEntity->Classify() != CLASS_NONE && pEntity->Classify() != CLASS_MACHINE )
 			{
-				// play thwack or smack sound
 				switch( RANDOM_LONG( 0, 2 ) )
 				{
 				case 0:
@@ -291,7 +275,7 @@ int CCrowbar::Swing( int fFirst )
 				if( !pEntity->IsAlive() )
 				{
 #if CROWBAR_FIX_RAPID_CROWBAR
-					m_flNextPrimaryAttack = GetNextAttackDelay(0.25);
+					m_flNextPrimaryAttack = GetNextAttackDelay( 0.05f );
 #endif
 					return TRUE;
 				}
@@ -302,22 +286,15 @@ int CCrowbar::Swing( int fFirst )
 			}
 		}
 
-		// play texture hit sound
-		// UNDONE: Calculate the correct point of intersection when we hit with the hull instead of the line
-
 		if( fHitWorld )
 		{
 			float fvolbar = TEXTURETYPE_PlaySound( &tr, vecSrc, vecSrc + ( vecEnd - vecSrc ) * 2.0f, BULLET_PLAYER_CROWBAR );
 
 			if( g_pGameRules->IsMultiplayer() )
 			{
-				// override the volume here, cause we don't play texture sounds in multiplayer, 
-				// and fvolbar is going to be 0 from the above call.
-
 				fvolbar = 1.0f;
 			}
 
-			// also play crowbar strike
 			switch( RANDOM_LONG( 0, 1 ) )
 			{
 			case 0:
@@ -328,19 +305,18 @@ int CCrowbar::Swing( int fFirst )
 				break;
 			}
 
-			// delay the decal a bit
 			m_trHit = tr;
 		}
 
 		m_pPlayer->m_iWeaponVolume = (int)( flVol * CROWBAR_WALLHIT_VOLUME );
 
 		SetThink( &CCrowbar::Smack );
-		pev->nextthink = gpGlobals->time + 0.2f;
+		pev->nextthink = gpGlobals->time + 0.05f;
 #endif
 #if CROWBAR_DELAY_FIX
-		m_flNextPrimaryAttack = UTIL_WeaponTimeBase() + 0.25f;
+		m_flNextPrimaryAttack = UTIL_WeaponTimeBase() + 0.05f;
 #else
-		m_flNextPrimaryAttack = GetNextAttackDelay( 0.25f );
+		m_flNextPrimaryAttack = GetNextAttackDelay( 0.05f );
 #endif
 	}
 #if CROWBAR_IDLE_ANIM
