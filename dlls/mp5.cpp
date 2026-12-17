@@ -88,8 +88,10 @@ void CMP5::Precache( void )
 	PRECACHE_SOUND( "weapons/357_cock1.wav" );
 	PRECACHE_SOUND( "debris/beamstart7.wav" );
 
+#if !CLIENT_DLL
 	UTIL_PrecacheOther( "squidspit" );
 	UTIL_PrecacheOther( "monster_barney" );
+#endif
 
 	m_usMP5 = PRECACHE_EVENT( 1, "events/mp5.sc" );
 	m_usMP52 = PRECACHE_EVENT( 1, "events/mp52.sc" );
@@ -207,6 +209,7 @@ void CMP5::SecondaryAttack( void )
 	m_pPlayer->m_rgAmmo[m_iSecondaryAmmoType]--;
 	m_pPlayer->SetAnimation( PLAYER_ATTACK1 );
 
+#if !CLIENT_DLL
 	UTIL_MakeVectors( m_pPlayer->pev->v_angle );
 	Vector vecForward = gpGlobals->v_forward;
 	vecForward.z = 0;
@@ -216,7 +219,6 @@ void CMP5::SecondaryAttack( void )
 	Vector vecSpawnPos = m_pPlayer->pev->origin + vecForward * 64.0f + Vector( 0, 0, 8 );
 	Vector vecAngles = Vector( 0, m_pPlayer->pev->v_angle.y, 0 );
 
-#if !CLIENT_DLL
 	TraceResult tr;
 	UTIL_TraceHull( m_pPlayer->pev->origin + Vector( 0, 0, 8 ), vecSpawnPos, dont_ignore_monsters, human_hull, ENT( m_pPlayer->pev ), &tr );
 
